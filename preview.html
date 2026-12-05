@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPT-chan · Sprite Preview</title>
+<style>
+  :root { color-scheme: light; --bg:#f5f2f7; --panel:#fff; --ink:#221b33; --quiet:#5c526d; --border:#d9d0e1; --focus:#7850b1; --square:#f4eef7; --alternate:#e9e0ee; }
+  :root[data-theme="dark"] { color-scheme:dark; --bg:#181422; --panel:#241e30; --ink:#fbf6ff; --quiet:#c7bad5; --border:#51455e; --focus:#d8b4ff; --square:#252033; --alternate:#2d263e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui,sans-serif; }
+  main { max-width:940px; padding:clamp(20px,5vw,60px); margin:auto; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:20px; }
+  h1 { font:clamp(2.2rem,7vw,4rem)/1.04 Georgia,serif; letter-spacing:-.05em; margin:0; }
+  .workspace { display:grid; grid-template-columns: minmax(0,1fr) 230px; border:1px solid var(--border); background:var(--panel); border-radius:18px; overflow:hidden; }
+  .stage { min-height:320px; min-width:0; height:clamp(340px,53vw,520px); display:grid; place-items:center; position:relative; background:repeating-conic-gradient(var(--square) 0% 25%,var(--alternate) 0% 50%) 0 0/24px 24px; overflow:hidden; }
+  canvas { max-width:96%; max-height:96%; object-fit:contain; }
+  aside { padding:20px; border-inline-start:1px solid var(--border); display:grid; align-content:start; gap:16px; }
+  aside label { display:grid; gap:6px; }
+  aside .toggle { display:flex; align-items:center; }
+  button,select { background:var(--panel); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px 10px; font:inherit; }
+  button,select,input { cursor:pointer; }
+  input[type="range"] { width:100%; accent-color:var(--focus); }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:3px; }
+  .readout { display:flex; justify-content:space-between; gap:8px; }
+  output, #status { color:var(--quiet); font-variant-numeric:tabular-nums; }
+  #status { min-height:1.5em; margin:10px 0 0; }
+  @media(max-width:620px) {
+    .workspace { grid-template-columns:1fr; }
+    aside { border-inline-start:0; border-top:1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>GPT-chan</h1>
+    <button id="theme" type="button" aria-pressed="false">Dark background</button>
+  </header>
+  <div class="workspace">
+    <div class="stage" id="stage"><canvas id="pet" width="192" height="208" role="img" aria-label="GPT-chan animated sprite">GPT-chan animated sprite</canvas></div>
+    <aside aria-label="Sprite controls">
+      <label>Animation<select id="state">
+        <option value="0">Idle</option><option value="1">Running right</option>
+        <option value="2">Running left</option><option value="3">Waving</option>
+        <option value="4">Jumping</option><option value="5">Failed</option>
+        <option value="6">Waiting</option><option value="7">Coding</option>
+        <option value="8">Review</option>
+      </select></label>
+      <label class="toggle"><input id="tracking" type="checkbox"> Follow pointer</label>
+      <label>Look direction<select id="direction" disabled><option value="">Pointer</option></select></label>
+      <label><span class="readout">Scale <output id="scale-value" for="scale">1×</output></span>
+        <input id="scale" type="range" min=".33" max="2.5" value="1" step=".01"></label>
+      <label><span class="readout">Speed <output id="speed-value" for="speed">1×</output></span>
+        <input id="speed" type="range" min=".25" max="2" value="1" step=".05"></label>
+      <button id="pause" type="button">Pause animation</button>
+    </aside>
+  </div>
+  <p id="status" role="status">Loading spritesheet…</p>
+</main>
+<script>
+"use strict";
+const get = (id) => document.getElementById(id);
+const canvas = get("pet");
+const context = canvas.getContext("2d");
+const state = get("state");
+const directionInput = get("direction");
+const tracking = get("tracking");
+const stage = get("stage");
+const status = get("status");
+const sheet = new Image();
+const frameTimes = [
+  [250, 180, 110, 95, 110, 230],
+  [85, 85, 85, 85, 85, 85, 85, 85],
+  [85, 85, 85, 85, 85, 85, 85, 85],
+  [180, 135, 150, 190],
+  [240, 130, 160, 130, 240],
+  [135, 110, 95, 105, 115, 130, 150, 210],
+  [230, 210, 175, 210, 200, 235],
+  [130, 115, 100, 130, 110, 165],
+  [230, 175, 150, 140, 170, 245]
+];
+let loaded = false;
+let pointerDirection = null;
+let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let elapsed = 0;
+let previousTime = null;
+let previousCell = null;
+
+for (let index = 0; index < 16; index++) {
+  directionInput.add(new Option(`${index * 22.5}°`, String(index)));
+}
+function updatePause() {
+  get("pause").textContent = paused ? "Play animation" : "Pause animation";
+}
+function updateScale() {
+  const scale = Number(get("scale").value);
+  const fit = Math.min(scale, stage.clientWidth * .96 / 192, stage.clientHeight * .96 / 208);
+  canvas.style.width = `${192 * fit}px`;
+  canvas.style.height = `${208 * fit}px`;
+  get("scale-value").value = `${scale}×`;
+}
+get("theme").addEventListener("click", (event) => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  event.currentTarget.textContent = dark ? "Light background" : "Dark background";
+  event.currentTarget.setAttribute("aria-pressed", String(dark));
+});
+get("pause").addEventListener("click", () => {
+  paused = !paused;
+  updatePause();
+});
+state.addEventListener("change", () => {
+  elapsed = 0;
+  render();
+});
+directionInput.addEventListener("change", render);
+tracking.addEventListener("change", () => {
+  directionInput.disabled = !tracking.checked;
+  render();
+});
+stage.addEventListener("pointermove", (event) => {
+  const box = canvas.getBoundingClientRect();
+  const dx = event.clientX - (box.left + box.width / 2);
+  const dy = event.clientY - (box.top + box.height * .38);
+  pointerDirection = Math.hypot(dx, dy) < 12 ? null :
+    (Math.round(Math.atan2(dx, -dy) / (Math.PI / 8)) + 16) % 16;
+  render();
+});
+stage.addEventListener("pointerleave", () => {
+  pointerDirection = null;
+  render();
+});
+get("scale").addEventListener("input", updateScale);
+get("speed").addEventListener("input", (event) => {
+  get("speed-value").value = `${Number(event.target.value)}×`;
+});
+function render() {
+  if (!loaded) return;
+  let row = Number(state.value);
+  const times = frameTimes[row];
+  const duration = times.reduce((sum, time) => sum + time, 0);
+  elapsed %= duration;
+  let frameTime = elapsed;
+  let col = 0;
+  while (frameTime >= times[col] && col < times.length - 1) {
+    frameTime -= times[col++];
+  }
+  const look = directionInput.value === "" ? pointerDirection : Number(directionInput.value);
+  if (tracking.checked && look !== null) {
+    row = 9 + Math.floor(look / 8);
+    col = look % 8;
+  }
+  const key = row * 8 + col;
+  if (key !== previousCell) {
+    context.clearRect(0, 0, 192, 208);
+    context.drawImage(sheet, col * 192, row * 208, 192, 208, 0, 0, 192, 208);
+    previousCell = key;
+  }
+  if (row !== Number(canvas.dataset.row) || (row >= 9 && col !== Number(canvas.dataset.col))) {
+    canvas.dataset.row = row;
+    canvas.dataset.col = col;
+    status.textContent = row >= 9 ? `Looking ${look * 22.5}°` : state.selectedOptions[0].text;
+  }
+}
+function tick(now) {
+  if (loaded && previousTime !== null && !paused) {
+    elapsed += Math.min(80, now - previousTime) * Number(get("speed").value);
+  }
+  render();
+  previousTime = now;
+  requestAnimationFrame(tick);
+}
+sheet.addEventListener("load", () => {
+  loaded = sheet.naturalWidth === 1536 && sheet.naturalHeight === 2288;
+  if (!loaded) status.textContent = "Expected a 1536 × 2288 v2 spritesheet.";
+  render();
+});
+sheet.addEventListener("error", () => {
+  status.textContent = "Spritesheet missing. Keep spritesheet.webp next to this preview.";
+});
+sheet.src = "spritesheet.webp";
+updatePause();
+updateScale();
+new ResizeObserver(updateScale).observe(stage);
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

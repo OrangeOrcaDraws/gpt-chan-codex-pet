@@ -65,4 +65,4 @@ The atlas is a 1536 × 2288 lossless RGBA WebP with 192 × 208 cells.
 
 [MIT](LICENSE) © 2026 OrangeOrcaDraws.
 
-GPT-chan is an unofficial fan project. OpenAI and Codex are trademarks of their respective owners.
+GPT-chan is an unofficial fan project. OpenAI and Codex are trademarks of their respective owners. Character concept inspired by ZipZipPipe & the LLM-chan community (CC BY-NC-SA 4.0).
